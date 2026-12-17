@@ -4,8 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Jump Man</title>
-<meta name="claude:search" content="A simple one-button browser jumping game. A stick figure stands on green grass under a blue sky; press space or tap to jump, and hold to jump higher. Each jump adds points based on its height, and the total score shows at the top.">
-
+<meta name="claude:search" content="A simple one-button browser jumping game. A stick figure on green grass jumps a little higher each time; once he gets high enough, sliding platforms appear that he can land on and climb, getting smaller and sparser further up while the camera follows. Press space or tap to jump, hold for extra height; the score is the best height reached.">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #87ceeb; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { display: block; width: 100vw; height: 100vh; }
@@ -30,24 +29,33 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-// Physics (pixels and seconds)
+// Physics (pixels and seconds). Heights are measured upward from the ground.
 const GRAVITY = 1800;
-const JUMP_SPEED = 650;      // initial upward speed
+const JUMP_START = 520;      // speed of the first jump
+const JUMP_STEP = 40;        // each jump is this much faster than the last
+const JUMP_MAX = 950;        // ...up to this cap (about 250px high without holding)
 const HOLD_BOOST = 1400;     // extra lift while holding the button
 const MAX_HOLD = 0.35;       // seconds the boost can last
+const PLATFORM_HEIGHT = 180; // once a jump peaks this high, platforms start
+const PLATFORM_THICK = 12;
 
-const man = { y: 0, vy: 0, onGround: true, holdTime: 0, peak: 0 };
+const man = { x: W / 2, y: 0, vy: 0, grounded: true, on: null, holdTime: 0 };
 let holding = false;
-let score = 0;
-let lastJump = 0;
+let jumps = 0;
+let best = 0;
+let cam = 0;                 // height shown at the ground line of the screen
+let platforms = [];
+let platformsOn = false;
+let nextRowY = 0;
 
 function press() {
   holding = true;
-  if (man.onGround) {
-    man.vy = JUMP_SPEED;
-    man.onGround = false;
+  if (man.grounded) {
+    man.vy = Math.min(JUMP_START + JUMP_STEP * jumps, JUMP_MAX);
+    jumps++;
+    man.grounded = false;
+    man.on = null;
     man.holdTime = 0;
-    man.peak = 0;
   }
 }
 function release() { holding = false; }
@@ -60,62 +68,138 @@ canvas.addEventListener('pointerdown', e => { e.preventDefault(); press(); });
 window.addEventListener('pointerup', release);
 window.addEventListener('pointercancel', release);
 
-function update(dt) {
-  if (man.onGround) return;
-  if (holding && man.vy > 0 && man.holdTime < MAX_HOLD) {
-    man.vy += HOLD_BOOST * dt;
-    man.holdTime += dt;
+// Rows of platforms. Higher up: narrower, fewer per row, wider gaps, faster.
+function spawnRow() {
+  const t = Math.min(nextRowY / 6000, 1);
+  const w = 150 - 100 * t;
+  const count = t < 0.33 ? 3 : t < 0.66 ? 2 : 1;
+  for (let i = 0; i < count; i++) {
+    const speed = (50 + 90 * t + Math.random() * 40) * (Math.random() < 0.5 ? -1 : 1);
+    platforms.push({ x: w / 2 + Math.random() * (W - w), y: nextRowY, w, vx: speed });
   }
-  man.vy -= GRAVITY * dt;
-  man.y += man.vy * dt;
-  if (man.y > man.peak) man.peak = man.y;
-  if (man.y <= 0) {
-    man.y = 0;
-    man.vy = 0;
-    man.onGround = true;
-    lastJump = Math.round(man.peak / 10);
-    score += lastJump;
-  }
+  nextRowY += 110 + 90 * t + Math.random() * 20;
 }
+
+function update(dt) {
+  // Move platforms, bouncing off the screen edges; carry the man if he stands on one.
+  for (const p of platforms) {
+    p.x += p.vx * dt;
+    if (p.x < p.w / 2) { p.x = p.w / 2; p.vx = Math.abs(p.vx); }
+    if (p.x > W - p.w / 2) { p.x = W - p.w / 2; p.vx = -Math.abs(p.vx); }
+  }
+
+  if (man.on) {
+    man.x += man.on.vx * dt;
+    man.x = Math.max(10, Math.min(W - 10, man.x));
+    if (Math.abs(man.x - man.on.x) > man.on.w / 2 + 6) {
+      man.on = null;        // walked off the edge: fall
+      man.grounded = false;
+      man.vy = 0;
+    }
+  }
+
+  if (!man.grounded) {
+    if (holding && man.vy > 0 && man.holdTime < MAX_HOLD) {
+      man.vy += HOLD_BOOST * dt;
+      man.holdTime += dt;
+    }
+    const prevY = man.y;
+    man.vy -= GRAVITY * dt;
+    man.y += man.vy * dt;
+
+    // Land on a platform only when falling onto its top.
+    if (man.vy <= 0) {
+      for (const p of platforms) {
+        if (prevY >= p.y && man.y <= p.y && Math.abs(man.x - p.x) <= p.w / 2 + 6) {
+          man.y = p.y; man.vy = 0; man.grounded = true; man.on = p;
+          break;
+        }
+      }
+    }
+    if (man.y <= 0) {
+      man.y = 0; man.vy = 0; man.grounded = true; man.on = null;
+    }
+  }
+
+  if (man.y > best) best = man.y;
+  if (!platformsOn && best >= PLATFORM_HEIGHT) {
+    platformsOn = true;
+    nextRowY = 160;
+  }
+  if (platformsOn) {
+    while (nextRowY < cam + H + 300) spawnRow();
+  }
+
+  // Camera follows him up (and back down if he falls).
+  const target = Math.max(0, man.y - H * 0.4);
+  cam += (target - cam) * Math.min(1, dt * 5);
+}
+
+const sy = y => groundY - y + cam;   // height -> screen y
 
 function drawMan(x, feetY) {
   ctx.strokeStyle = '#222';
   ctx.fillStyle = '#222';
   ctx.lineWidth = 4;
   ctx.lineCap = 'round';
-  const air = !man.onGround;
+  const air = !man.grounded;
   const hipY = feetY - 30, neckY = feetY - 62;
-  // legs
   ctx.beginPath();
   ctx.moveTo(x, hipY); ctx.lineTo(x - (air ? 12 : 9), feetY - (air ? 6 : 0));
   ctx.moveTo(x, hipY); ctx.lineTo(x + (air ? 12 : 9), feetY - (air ? 6 : 0));
-  // body
   ctx.moveTo(x, hipY); ctx.lineTo(x, neckY);
-  // arms (up while in the air)
   const handY = air ? neckY - 14 : neckY + 22;
   ctx.moveTo(x, neckY + 6); ctx.lineTo(x - 16, handY);
   ctx.moveTo(x, neckY + 6); ctx.lineTo(x + 16, handY);
   ctx.stroke();
-  // head
   ctx.beginPath();
   ctx.arc(x, neckY - 11, 11, 0, Math.PI * 2);
   ctx.fill();
 }
 
+function drawClouds() {
+  // A cloud every 260px of height, at a fixed pseudo-random x, so climbing feels like motion.
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  const first = Math.max(1, Math.floor((cam - 100) / 260));
+  const last = Math.ceil((cam + H) / 260);
+  for (let i = first; i <= last; i++) {
+    const x = ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 * W;
+    const y = sy(i * 260);
+    ctx.beginPath();
+    ctx.ellipse(x, y, 46, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(x + 26, y - 10, 28, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function draw() {
   ctx.fillStyle = '#87ceeb';
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#4caf50';
-  ctx.fillRect(0, groundY, W, H - groundY);
+  drawClouds();
 
-  drawMan(W / 2, groundY - man.y);
+  const gy = sy(0);
+  if (gy < H) {
+    ctx.fillStyle = '#4caf50';
+    ctx.fillRect(0, gy, W, H - gy);
+  }
+
+  ctx.fillStyle = '#8d5a2b';
+  for (const p of platforms) {
+    const y = sy(p.y);
+    if (y < -20 || y > H + 20) continue;
+    ctx.fillRect(p.x - p.w / 2, y, p.w, PLATFORM_THICK);
+  }
+
+  drawMan(man.x, sy(man.y));
 
   ctx.fillStyle = '#111';
   ctx.textAlign = 'center';
   ctx.font = 'bold 36px sans-serif';
-  ctx.fillText('Score: ' + score, W / 2, 50);
+  ctx.fillText('Score: ' + Math.round(best / 10), W / 2, 50);
   ctx.font = '18px sans-serif';
-  ctx.fillText(lastJump ? 'Last jump: +' + lastJump : 'Press space or tap to jump. Hold for higher!', W / 2, 80);
+  const hint = jumps === 0 ? 'Press space or tap to jump. Hold for higher!'
+    : 'Height: ' + Math.round(man.y / 10);
+  ctx.fillText(hint, W / 2, 80);
 }
 
 let last = performance.now();
