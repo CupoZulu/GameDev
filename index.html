@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Jump Man</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #87ceeb; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let W, H, groundY;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  groundY = H - 80;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Physics (pixels and seconds)
+const GRAVITY = 1800;
+const JUMP_SPEED = 650;      // initial upward speed
+const HOLD_BOOST = 1400;     // extra lift while holding the button
+const MAX_HOLD = 0.35;       // seconds the boost can last
+
+const man = { y: 0, vy: 0, onGround: true, holdTime: 0, peak: 0 };
+let holding = false;
+let score = 0;
+let lastJump = 0;
+
+function press() {
+  holding = true;
+  if (man.onGround) {
+    man.vy = JUMP_SPEED;
+    man.onGround = false;
+    man.holdTime = 0;
+    man.peak = 0;
+  }
+}
+function release() { holding = false; }
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) press(); }
+});
+window.addEventListener('keyup', e => { if (e.code === 'Space') release(); });
+canvas.addEventListener('pointerdown', e => { e.preventDefault(); press(); });
+window.addEventListener('pointerup', release);
+window.addEventListener('pointercancel', release);
+
+function update(dt) {
+  if (man.onGround) return;
+  if (holding && man.vy > 0 && man.holdTime < MAX_HOLD) {
+    man.vy += HOLD_BOOST * dt;
+    man.holdTime += dt;
+  }
+  man.vy -= GRAVITY * dt;
+  man.y += man.vy * dt;
+  if (man.y > man.peak) man.peak = man.y;
+  if (man.y <= 0) {
+    man.y = 0;
+    man.vy = 0;
+    man.onGround = true;
+    lastJump = Math.round(man.peak / 10);
+    score += lastJump;
+  }
+}
+
+function drawMan(x, feetY) {
+  ctx.strokeStyle = '#222';
+  ctx.fillStyle = '#222';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  const air = !man.onGround;
+  const hipY = feetY - 30, neckY = feetY - 62;
+  // legs
+  ctx.beginPath();
+  ctx.moveTo(x, hipY); ctx.lineTo(x - (air ? 12 : 9), feetY - (air ? 6 : 0));
+  ctx.moveTo(x, hipY); ctx.lineTo(x + (air ? 12 : 9), feetY - (air ? 6 : 0));
+  // body
+  ctx.moveTo(x, hipY); ctx.lineTo(x, neckY);
+  // arms (up while in the air)
+  const handY = air ? neckY - 14 : neckY + 22;
+  ctx.moveTo(x, neckY + 6); ctx.lineTo(x - 16, handY);
+  ctx.moveTo(x, neckY + 6); ctx.lineTo(x + 16, handY);
+  ctx.stroke();
+  // head
+  ctx.beginPath();
+  ctx.arc(x, neckY - 11, 11, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function draw() {
+  ctx.fillStyle = '#87ceeb';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#4caf50';
+  ctx.fillRect(0, groundY, W, H - groundY);
+
+  drawMan(W / 2, groundY - man.y);
+
+  ctx.fillStyle = '#111';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 36px sans-serif';
+  ctx.fillText('Score: ' + score, W / 2, 50);
+  ctx.font = '18px sans-serif';
+  ctx.fillText(lastJump ? 'Last jump: +' + lastJump : 'Press space or tap to jump. Hold for higher!', W / 2, 80);
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
